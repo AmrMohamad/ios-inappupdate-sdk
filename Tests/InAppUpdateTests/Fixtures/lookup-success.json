@@ -1,0 +1,10 @@
+{
+  "resultCount": 1,
+  "results": [
+    {
+      "trackId": 1234567890,
+      "version": "3.10.0",
+      "bundleId": "com.example.app"
+    }
+  ]
+}
