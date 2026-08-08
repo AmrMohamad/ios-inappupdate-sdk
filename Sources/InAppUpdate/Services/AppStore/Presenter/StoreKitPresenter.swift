@@ -11,9 +11,17 @@ import StoreKit
 @MainActor
 public final class StoreKitPresenter: UpdatePresenter {
 
-    private weak var inAppUpdateWindowManager = StoreKitWindowManager.shared
+    private let inAppUpdateWindowManager: StoreKitWindowManager
 
-    public init() {}
+    public init(diagnosticsSink: (any UpdateDiagnosticsSink)? = nil) {
+        if let diagnosticsSink {
+            inAppUpdateWindowManager = StoreKitWindowManager(
+                diagnosticsSink: diagnosticsSink
+            )
+        } else {
+            inAppUpdateWindowManager = StoreKitWindowManager.shared
+        }
+    }
 
     public func showUpdate(
         for appId: String,
@@ -33,12 +41,12 @@ public final class StoreKitPresenter: UpdatePresenter {
         completion: @escaping @MainActor (UpdatePresentationOutcome) -> Void
     ) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self, let windowManager = self.inAppUpdateWindowManager else {
+            guard let self else {
                 completion(.failed)
                 return
             }
 
-            windowManager.showOverlay(
+            self.inAppUpdateWindowManager.showOverlay(
                 appId: appId,
                 completion: completion
             )
@@ -50,12 +58,12 @@ public final class StoreKitPresenter: UpdatePresenter {
         completion: @escaping @MainActor (UpdatePresentationOutcome) -> Void
     ) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            guard let self, let windowManager = self.inAppUpdateWindowManager else {
+            guard let self else {
                 completion(.failed)
                 return
             }
 
-            windowManager.presentStoreKit(
+            self.inAppUpdateWindowManager.presentStoreKit(
                 appId: appId,
                 completion: completion
             )

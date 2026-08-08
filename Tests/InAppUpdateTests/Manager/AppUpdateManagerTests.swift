@@ -14,6 +14,7 @@ final class AppUpdateManagerTests: XCTestCase {
 
     private var snoozeStore: FakeUpdateSnoozeStore!
     private var logger: SpyUpdateLogger!
+    private var diagnosticsSink: SpyUpdateDiagnosticsSink!
     private var service: FakeUpdateService!
     private var presenter: SpyUpdatePresenter!
     private var manager: AppUpdateManager!
@@ -22,6 +23,7 @@ final class AppUpdateManagerTests: XCTestCase {
         super.setUp()
         snoozeStore = FakeUpdateSnoozeStore()
         logger = SpyUpdateLogger()
+        diagnosticsSink = SpyUpdateDiagnosticsSink()
         service = FakeUpdateService()
         presenter = SpyUpdatePresenter()
         manager = AppUpdateManager(snoozeStore: snoozeStore, logger: logger)
@@ -63,6 +65,19 @@ final class AppUpdateManagerTests: XCTestCase {
         XCTAssertTrue(logger.infoMessages.contains { $0.contains("Update check skipped") })
     }
 
+    func testConfiguredDiagnosticsSinkReceivesRecentSnoozeSkip() {
+        configureDiagnosticsSink()
+        snoozeStore.setDate(Date(), forKey: "lastInAppUpdateSnooze")
+
+        manager.checkForUpdate()
+
+        XCTAssertTrue(
+            diagnosticsSink.events.contains {
+                $0.severity == .info && $0.message.contains("Update check skipped")
+            }
+        )
+    }
+
     func testExpiredSnoozeCallsService() {
         let expired = Date().addingTimeInterval(-120)
         snoozeStore.setDate(expired, forKey: "lastInAppUpdateSnooze")
@@ -86,6 +101,31 @@ final class AppUpdateManagerTests: XCTestCase {
 
         XCTAssertEqual(presenter.presentedAppIDs, [testAppStoreID])
         XCTAssertEqual(presenter.presentedStyles, [.smallView])
+    }
+
+    func testConfiguredDiagnosticsSinkReceivesVersionDecisionAndPresentationStart() async {
+        configureDiagnosticsSink()
+        service.result = .success(
+            AppVersionInfo(current: "3.9.9", store: "3.10.0", appId: testAppStoreID)
+        )
+
+        await expectPresentation {
+            manager.checkForUpdate()
+        }
+        await Task.yield()
+
+        XCTAssertTrue(
+            diagnosticsSink.events.contains {
+                $0.severity == .info
+                    && $0.message.contains("Update Required: Yes")
+            }
+        )
+        XCTAssertTrue(
+            diagnosticsSink.events.contains {
+                $0.severity == .info
+                    && $0.message.contains("Presenting update dialog")
+            }
+        )
     }
 
     func testEqualVersionDoesNotPresentAndClearsCache() async {
@@ -300,6 +340,78 @@ final class AppUpdateManagerTests: XCTestCase {
         )
     }
 
+    func testConfiguredDiagnosticsSinkReceivesDismissalOnceForDuplicateCompletion() async {
+        configureDiagnosticsSink()
+        service.result = .success(
+            AppVersionInfo(current: "1.0.0", store: "1.0.1", appId: testAppStoreID)
+        )
+
+        await expectPresentation {
+            manager.checkForUpdate()
+        }
+
+        presenter.complete(with: .dismissed)
+        presenter.complete(with: .dismissed)
+
+        let dismissalEvents = diagnosticsSink.events.filter {
+            $0.severity == .info && $0.message.contains("User dismissed update prompt")
+        }
+        XCTAssertEqual(dismissalEvents.count, 1)
+    }
+
+    func testPresentationAttemptPrecedesSynchronousDuplicateDismissal() async {
+        let synchronousPresenter = SynchronousDismissalPresenter()
+        manager.configureWith(
+            service: service,
+            presenter: synchronousPresenter,
+            config: DefaultAppUpdateConfig(checkInterval: 60, useOverlay: true),
+            diagnosticsSink: diagnosticsSink
+        )
+        service.result = .success(
+            AppVersionInfo(current: "1.0.0", store: "1.0.1", appId: testAppStoreID)
+        )
+
+        manager.checkForUpdate()
+        await waitForServiceHandling()
+
+        let events = diagnosticsSink.events
+        let dismissalEvents = events.filter {
+            $0.message.contains("User dismissed update prompt")
+        }
+
+        XCTAssertEqual(dismissalEvents.count, 1)
+        guard let attemptIndex = events.firstIndex(
+            where: { $0.message.contains("Presenting update dialog") }
+        ) else {
+            return XCTFail("Missing presentation-attempt diagnostic")
+        }
+        guard let dismissalIndex = events.firstIndex(
+            where: { $0.message.contains("User dismissed update prompt") }
+        ) else {
+            return XCTFail("Missing dismissal diagnostic")
+        }
+        XCTAssertLessThan(attemptIndex, dismissalIndex)
+    }
+
+    func testReconfiguringWithoutDiagnosticsSinkStopsForwardingToPreviousSink() {
+        configureDiagnosticsSink()
+        snoozeStore.setDate(Date(), forKey: "lastInAppUpdateSnooze")
+        manager.checkForUpdate()
+        let eventCountBeforeReconfiguration = diagnosticsSink.events.count
+
+        manager.configureWith(
+            service: service,
+            presenter: presenter,
+            config: DefaultAppUpdateConfig(checkInterval: 60, useOverlay: true)
+        )
+        manager.checkForUpdate()
+
+        XCTAssertEqual(diagnosticsSink.events.count, eventCountBeforeReconfiguration)
+        XCTAssertTrue(
+            logger.infoMessages.contains { $0.contains("Update check skipped") }
+        )
+    }
+
     func testEquivalentTrailingZeroVersionsDoNotPresent() async {
         let cases: [(String, String)] = [
             ("1.0", "1.0.0"),
@@ -341,6 +453,7 @@ final class AppUpdateManagerTests: XCTestCase {
     private func resetManagerFixtures() {
         snoozeStore = FakeUpdateSnoozeStore()
         logger = SpyUpdateLogger()
+        diagnosticsSink = SpyUpdateDiagnosticsSink()
         service = FakeUpdateService()
         presenter = SpyUpdatePresenter()
         manager = AppUpdateManager(snoozeStore: snoozeStore, logger: logger)
@@ -348,6 +461,15 @@ final class AppUpdateManagerTests: XCTestCase {
             service: service,
             presenter: presenter,
             config: DefaultAppUpdateConfig(checkInterval: 60, useOverlay: true)
+        )
+    }
+
+    private func configureDiagnosticsSink() {
+        manager.configureWith(
+            service: service,
+            presenter: presenter,
+            config: DefaultAppUpdateConfig(checkInterval: 60, useOverlay: true),
+            diagnosticsSink: diagnosticsSink
         )
     }
 
@@ -364,5 +486,17 @@ final class AppUpdateManagerTests: XCTestCase {
         // Service completion is marshalled onto the main actor via Task.
         await Task.yield()
         await Task.yield()
+    }
+}
+
+@MainActor
+private final class SynchronousDismissalPresenter: UpdatePresenter {
+    func showUpdate(
+        for appId: String,
+        in style: AppUpdateViewType,
+        completion: @escaping @MainActor (UpdatePresentationOutcome) -> Void
+    ) {
+        completion(.dismissed)
+        completion(.dismissed)
     }
 }

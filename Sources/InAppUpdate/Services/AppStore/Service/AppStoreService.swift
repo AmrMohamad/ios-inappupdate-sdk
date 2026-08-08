@@ -13,12 +13,29 @@ public final class AppStoreService: UpdateService {
     private let mapper: AppStoreResponseMapper
     private let logger: any UpdateLogger
 
-    public convenience init(appStoreID: String) {
+    public convenience init(
+        appStoreID: String,
+        diagnosticsSink: (any UpdateDiagnosticsSink)? = nil
+    ) {
         self.init(
             appStoreID: appStoreID,
             session: .shared,
             mapper: AppStoreResponseMapper(),
-            logger: OSLogUpdateLogger()
+            logger: OSLogUpdateLogger(diagnosticsSink: diagnosticsSink)
+        )
+    }
+
+    convenience init(
+        appStoreID: String,
+        session: URLSession,
+        mapper: AppStoreResponseMapper,
+        diagnosticsSink: any UpdateDiagnosticsSink
+    ) {
+        self.init(
+            appStoreID: appStoreID,
+            session: session,
+            mapper: mapper,
+            logger: OSLogUpdateLogger(diagnosticsSink: diagnosticsSink)
         )
     }
 

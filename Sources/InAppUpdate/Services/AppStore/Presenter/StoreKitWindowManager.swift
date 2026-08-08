@@ -14,15 +14,27 @@ final class StoreKitWindowManager: NSObject {
     private var presentationWindow: UIWindow?
     private weak var currentOverlay: SKOverlay?
     private let logger: any UpdateLogger
+    private let activeWindowSceneProvider: @MainActor () -> UIWindowScene?
     private var presentationCompletion: (@MainActor (UpdatePresentationOutcome) -> Void)?
 
     private override init() {
         self.logger = OSLogUpdateLogger()
+        self.activeWindowSceneProvider = Self.findActiveWindowScene
         super.init()
     }
 
-    init(logger: any UpdateLogger) {
+    init(
+        logger: any UpdateLogger,
+        activeWindowSceneProvider: @escaping @MainActor () -> UIWindowScene? = StoreKitWindowManager.findActiveWindowScene
+    ) {
         self.logger = logger
+        self.activeWindowSceneProvider = activeWindowSceneProvider
+        super.init()
+    }
+
+    init(diagnosticsSink: any UpdateDiagnosticsSink) {
+        self.logger = OSLogUpdateLogger(diagnosticsSink: diagnosticsSink)
+        self.activeWindowSceneProvider = Self.findActiveWindowScene
         super.init()
     }
 
@@ -36,7 +48,7 @@ final class StoreKitWindowManager: NSObject {
         presentationWindow?.isHidden = true
         presentationWindow = nil
 
-        guard let scene = activeWindowScene() else {
+        guard let scene = activeWindowSceneProvider() else {
             logger.error("StoreKit Presentation Failed: No active window scene")
             finish(with: .failed)
             return
@@ -87,7 +99,7 @@ final class StoreKitWindowManager: NSObject {
     ) {
         presentationCompletion = completion
 
-        guard let windowScene = activeWindowScene() else {
+        guard let windowScene = activeWindowSceneProvider() else {
             logger.error("SKOverlay Failed: No active window scene")
             finish(with: .failed)
             return
@@ -100,7 +112,7 @@ final class StoreKitWindowManager: NSObject {
         currentOverlay = overlay
     }
 
-    private func activeWindowScene() -> UIWindowScene? {
+    private static func findActiveWindowScene() -> UIWindowScene? {
         let foregroundScenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }
