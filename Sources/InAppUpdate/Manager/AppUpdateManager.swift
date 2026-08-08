@@ -20,7 +20,8 @@ public final class AppUpdateManager {
     private var presenter: UpdatePresenter?
     private var config: UpdateConfig?
     private let snoozeStore: any UpdateSnoozeStore
-    private let logger: any UpdateLogger
+    private let defaultLogger: any UpdateLogger
+    private var logger: any UpdateLogger
     private var inAppUpdateViewType: AppUpdateViewType?
     private var isChecking = false
     private var isPresenting = false
@@ -48,17 +49,24 @@ public final class AppUpdateManager {
         logger: any UpdateLogger
     ) {
         self.snoozeStore = snoozeStore
+        self.defaultLogger = logger
         self.logger = logger
     }
 
     public func configureWith(
         service: UpdateService,
         presenter: UpdatePresenter,
-        config: UpdateConfig
+        config: UpdateConfig,
+        diagnosticsSink: (any UpdateDiagnosticsSink)? = nil
     ) {
         self.service = service
         self.presenter = presenter
         self.config = config
+        if let diagnosticsSink {
+            logger = OSLogUpdateLogger(diagnosticsSink: diagnosticsSink)
+        } else {
+            logger = defaultLogger
+        }
         setDefaultConfig(using: config)
     }
 
@@ -130,6 +138,9 @@ public final class AppUpdateManager {
 
             if isNewVersion {
                 isPresenting = true
+                logger.info(
+                    "Presenting update dialog (\(inAppUpdateViewType?.rawValue ?? "default"))"
+                )
                 presenter.showUpdate(
                     for: versionsMetaData.appId,
                     in: inAppUpdateViewType ?? .smallView
@@ -143,9 +154,6 @@ public final class AppUpdateManager {
                     }
                 }
 
-                logger.info(
-                    "Presenting update dialog (\(inAppUpdateViewType?.rawValue ?? "default"))"
-                )
             } else {
                 clearCache()
                 logger.info("No update required - clearing cache")

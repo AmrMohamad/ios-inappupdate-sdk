@@ -18,12 +18,23 @@ struct OSLogUpdateLogger: UpdateLogger {
         subsystem: "InAppUpdate",
         category: "UpdateCheck"
     )
+    private let diagnosticsSink: (any UpdateDiagnosticsSink)?
+
+    init(diagnosticsSink: (any UpdateDiagnosticsSink)? = nil) {
+        self.diagnosticsSink = diagnosticsSink
+    }
 
     func info(_ message: String) {
         logger.info("\(message, privacy: .public)")
+        diagnosticsSink?.record(
+            UpdateDiagnosticEvent(severity: .info, message: message)
+        )
     }
 
     func error(_ message: String) {
         logger.error("\(message, privacy: .public)")
+        diagnosticsSink?.record(
+            UpdateDiagnosticEvent(severity: .error, message: message)
+        )
     }
 }
